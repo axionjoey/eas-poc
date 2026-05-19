@@ -16,8 +16,10 @@ NS = {
 }
 
 # EAS folder type codes
-FOLDER_TYPE_CALENDAR = "8"
-FOLDER_TYPE_CONTACTS = "9"
+# 8 = default Calendar, 13 = user-created Calendar folder
+FOLDER_TYPES_CALENDAR = {"8", "13"}
+# 9 = default Contacts, 14 = user-created Contacts folder
+FOLDER_TYPES_CONTACTS = {"9", "14"}
 
 
 def _tag(ns_prefix: str, local: str) -> str:
@@ -40,12 +42,15 @@ def parse_folder_sync(xml: str) -> dict[str, Any]:
     contacts_id = None
     calendar_id = None
 
-    for folder in root.iter(_tag("fh", "Folder")):
+    # EAS 14.1 uses <Changes><Add>; pre-12.0 used <Folders><Folder>
+    candidates = list(root.iter(_tag("fh", "Add"))) or list(root.iter(_tag("fh", "Folder")))
+
+    for folder in candidates:
         ftype = _text(folder, "fh", "Type")
         fid = _text(folder, "fh", "ServerId")
-        if ftype == FOLDER_TYPE_CONTACTS:
+        if ftype in FOLDER_TYPES_CONTACTS and not contacts_id:
             contacts_id = fid
-        elif ftype == FOLDER_TYPE_CALENDAR:
+        elif ftype in FOLDER_TYPES_CALENDAR and not calendar_id:
             calendar_id = fid
 
     return {
@@ -63,6 +68,7 @@ def parse_sync_response(xml: str) -> dict[str, Any]:
     root = ET.fromstring(xml)
     items: list[dict] = []
     added_ids: list[dict] = []
+    sync_key = "0"
 
     for coll in root.iter(_tag("airsync", "Collection")):
         sk_el = coll.find(_tag("airsync", "SyncKey"))
