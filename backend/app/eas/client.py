@@ -5,6 +5,7 @@ import httpx
 from fastapi import HTTPException
 
 from app.config import settings
+from app.eas import wbxml as wbxml_decoder
 
 
 DEVICE_ID = "EASPOC001"
@@ -58,15 +59,14 @@ async def eas_request(
         )
 
     ct = response.headers.get("content-type", "")
-    if "wbxml" in ct and "text/xml" not in ct:
-        raise HTTPException(
-            status_code=501,
-            detail=(
-                "Exchange server responded with WBXML binary encoding. "
-                "This PoC uses plain XML only. "
-                "To fix: implement WBXML decoding in eas/client.py using a library such as 'wbxmllib'."
-            ),
-        )
+    if "wbxml" in ct:
+        try:
+            return wbxml_decoder.decode(response.content)
+        except Exception as exc:
+            raise HTTPException(
+                status_code=502,
+                detail=f"Failed to decode WBXML response from Exchange server: {exc}",
+            )
 
     return response.text
 
