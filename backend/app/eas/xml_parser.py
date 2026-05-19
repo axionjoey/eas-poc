@@ -31,6 +31,22 @@ def _text(el: ET.Element, ns: str, tag: str) -> str | None:
     return child.text if child is not None else None
 
 
+def parse_provision_response(xml: str) -> dict[str, Any]:
+    """Returns {"policy_key": ..., "status": ...} from a Provision response."""
+    root = ET.fromstring(xml)
+    NS_PROV = "Provision:"
+    policy_key = None
+    status = None
+    for policy in root.iter(f"{{{NS_PROV}}}Policy"):
+        key_el = policy.find(f"{{{NS_PROV}}}PolicyKey")
+        if key_el is not None:
+            policy_key = key_el.text
+        status_el = policy.find(f"{{{NS_PROV}}}Status")
+        if status_el is not None:
+            status = status_el.text
+    return {"policy_key": policy_key, "status": status}
+
+
 def parse_folder_sync(xml: str) -> dict[str, Any]:
     """
     Returns {"contacts_folder_id": ..., "calendar_folder_id": ..., "sync_key": ...}

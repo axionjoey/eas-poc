@@ -1,3 +1,5 @@
+import xml.etree.ElementTree as ET
+
 from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -5,78 +7,42 @@ from app.database import get_db
 from app.models import Session
 from app.schemas import CalendarEvent, CalendarEventCreate, CalendarEventUpdate
 from app.dependencies import get_session
-from app.eas.client import eas_request
-from app.eas import xml_builder as xb
-from app.eas.xml_parser import parse_sync_response
+from app.ews.client import ews_request
+from app.ews import soap_builder as sb
+from app.ews import soap_parser as sp
 
 router = APIRouter(prefix="/api/calendar", tags=["calendar"])
 
 
-async def _sync_get(session: Session, db: AsyncSession) -> list[dict]:
-    folder_id = session.calendar_folder_id
-    if not folder_id:
-        raise HTTPException(status_code=400, detail="No Calendar folder found for this session")
-
-    xml = await eas_request(
-        session.server_url, session.username, session.password,
-        "Sync", xb.sync_get(folder_id, "0"),
-    )
-    parsed = parse_sync_response(xml)
-    new_key = parsed["sync_key"]
-
-    if new_key == "0":
-        return []
-
-    xml2 = await eas_request(
-        session.server_url, session.username, session.password,
-        "Sync", xb.sync_get(folder_id, new_key),
-    )
-    parsed2 = parse_sync_response(xml2)
-
-    session.calendar_sync_key = parsed2["sync_key"]
-    db.add(session)
-    await db.commit()
-
-    return parsed2["items"]
+async def _ews(session: Session, body: str) -> str:
+    try:
+        return await ews_request(session.server_url, session.username, session.password, body)
+    except HTTPException:
+        raise
+    except Exception as exc:
+        raise HTTPException(status_code=502, detail=f"EWS error: {exc}")
 
 
 @router.get("", response_model=list[CalendarEvent])
-async def list_events(
-    session: Session = Depends(get_session),
-    db: AsyncSession = Depends(get_db),
-):
-    items = await _sync_get(session, db)
-    return [CalendarEvent(**item) for item in items if item.get("id")]
+async def list_events(session: Session = Depends(get_session)):
+    xml = await _ews(session, sb.find_calendar_events())
+    try:
+        items = sp.parse_find_calendar(xml)
+    except ValueError as exc:
+        raise HTTPException(status_code=502, detail=str(exc))
+    return [CalendarEvent(**item) for item in items]
 
 
 @router.post("", response_model=CalendarEvent, status_code=201)
 async def create_event(
     body: CalendarEventCreate,
     session: Session = Depends(get_session),
-    db: AsyncSession = Depends(get_db),
 ):
-    folder_id = session.calendar_folder_id
-    if not folder_id:
-        raise HTTPException(status_code=400, detail="No Calendar folder found for this session")
-
-    if session.calendar_sync_key == "0":
-        await _sync_get(session, db)
-        await db.refresh(session)
-
-    xml = await eas_request(
-        session.server_url, session.username, session.password,
-        "Sync", xb.sync_add_event(folder_id, session.calendar_sync_key, body.model_dump()),
-    )
-    parsed = parse_sync_response(xml)
-    session.calendar_sync_key = parsed["sync_key"]
-    db.add(session)
-    await db.commit()
-
-    if parsed["added_server_ids"]:
-        server_id = parsed["added_server_ids"][0]["server_id"]
-    else:
-        server_id = "unknown"
-
+    xml = await _ews(session, sb.create_calendar_event(body.model_dump()))
+    try:
+        server_id = sp.parse_create_calendar(xml)
+    except ValueError as exc:
+        raise HTTPException(status_code=502, detail=str(exc))
     return CalendarEvent(id=server_id, **body.model_dump())
 
 
@@ -85,26 +51,21 @@ async def update_event(
     server_id: str,
     body: CalendarEventUpdate,
     session: Session = Depends(get_session),
-    db: AsyncSession = Depends(get_db),
 ):
-    folder_id = session.calendar_folder_id
-    if not folder_id:
-        raise HTTPException(status_code=400, detail="No Calendar folder found for this session")
+    item_id, change_key = sp.split_server_id(server_id)
 
-    if session.calendar_sync_key == "0":
-        await _sync_get(session, db)
-        await db.refresh(session)
+    if not change_key:
+        ck_xml = await _ews(session, sb.get_item_change_key(item_id))
+        try:
+            change_key = sp.parse_get_change_key(ck_xml)
+        except ValueError as exc:
+            raise HTTPException(status_code=502, detail=str(exc))
 
-    xml = await eas_request(
-        session.server_url, session.username, session.password,
-        "Sync", xb.sync_change_event(
-            folder_id, session.calendar_sync_key, server_id, body.model_dump(exclude_none=True)
-        ),
-    )
-    parsed = parse_sync_response(xml)
-    session.calendar_sync_key = parsed["sync_key"]
-    db.add(session)
-    await db.commit()
+    xml = await _ews(session, sb.update_calendar_event(item_id, change_key, body.model_dump(exclude_none=True)))
+    try:
+        sp._check_response_class(ET.fromstring(xml))
+    except ValueError as exc:
+        raise HTTPException(status_code=502, detail=str(exc))
 
     return CalendarEvent(id=server_id, **body.model_dump())
 
@@ -113,21 +74,6 @@ async def update_event(
 async def delete_event(
     server_id: str,
     session: Session = Depends(get_session),
-    db: AsyncSession = Depends(get_db),
 ):
-    folder_id = session.calendar_folder_id
-    if not folder_id:
-        raise HTTPException(status_code=400, detail="No Calendar folder found for this session")
-
-    if session.calendar_sync_key == "0":
-        await _sync_get(session, db)
-        await db.refresh(session)
-
-    xml = await eas_request(
-        session.server_url, session.username, session.password,
-        "Sync", xb.sync_delete(folder_id, session.calendar_sync_key, server_id),
-    )
-    parsed = parse_sync_response(xml)
-    session.calendar_sync_key = parsed["sync_key"]
-    db.add(session)
-    await db.commit()
+    item_id, _ = sp.split_server_id(server_id)
+    await _ews(session, sb.delete_item(item_id, is_calendar=True))

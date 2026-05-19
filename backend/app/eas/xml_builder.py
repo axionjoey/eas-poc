@@ -5,6 +5,30 @@ Namespace prefixes match EAS 14.1 codepages.
 import uuid
 
 
+def provision_request() -> str:
+    return """<?xml version="1.0" encoding="utf-8"?>
+<Provision xmlns="Provision:">
+  <Policies>
+    <Policy>
+      <PolicyType>MS-EAS-Provisioning-WBXML</PolicyType>
+    </Policy>
+  </Policies>
+</Provision>"""
+
+
+def provision_ack(policy_key: str) -> str:
+    return f"""<?xml version="1.0" encoding="utf-8"?>
+<Provision xmlns="Provision:">
+  <Policies>
+    <Policy>
+      <PolicyType>MS-EAS-Provisioning-WBXML</PolicyType>
+      <PolicyKey>{policy_key}</PolicyKey>
+      <Status>1</Status>
+    </Policy>
+  </Policies>
+</Provision>"""
+
+
 def folder_sync(sync_key: str = "0") -> str:
     return f"""<?xml version="1.0" encoding="utf-8"?>
 <FolderSync xmlns="FolderHierarchy:">
@@ -13,18 +37,25 @@ def folder_sync(sync_key: str = "0") -> str:
 
 
 def sync_get(folder_id: str, sync_key: str) -> str:
+    # When SyncKey=0, Collection MUST only contain SyncKey + CollectionId (MS-ASCMD spec).
+    if sync_key == "0":
+        return f"""<?xml version="1.0" encoding="utf-8"?>
+<Sync xmlns="AirSync:">
+  <Collections>
+    <Collection>
+      <SyncKey>0</SyncKey>
+      <CollectionId>{folder_id}</CollectionId>
+    </Collection>
+  </Collections>
+</Sync>"""
     return f"""<?xml version="1.0" encoding="utf-8"?>
-<Sync xmlns="AirSync:" xmlns:airsync="AirSync:">
+<Sync xmlns="AirSync:">
   <Collections>
     <Collection>
       <SyncKey>{sync_key}</SyncKey>
       <CollectionId>{folder_id}</CollectionId>
-      <DeletesAsMoves>0</DeletesAsMoves>
       <GetChanges>1</GetChanges>
       <WindowSize>512</WindowSize>
-      <Options>
-        <MIMESupport>0</MIMESupport>
-      </Options>
     </Collection>
   </Collections>
 </Sync>"""
