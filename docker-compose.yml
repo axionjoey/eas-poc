@@ -31,6 +31,9 @@ services:
     environment:
       DATABASE_URL: postgresql+asyncpg://eas:eas@db:5432/eas
       VERIFY_SSL: "true"
+      ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
+      ANTHROPIC_MODEL: ${ANTHROPIC_MODEL:-claude-haiku-4-5}
+      AI_CLASSIFY: ${AI_CLASSIFY:-false}
     depends_on:
       db-migrate:
         condition: service_completed_successfully

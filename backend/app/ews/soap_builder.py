@@ -211,6 +211,96 @@ def update_calendar_event(item_id: str, change_key: str, e: dict) -> str:
     )
 
 
+# ── Mail ──────────────────────────────────────────────────────────────────────
+
+def _folder_id_xml(folder_id: str) -> str:
+    """Render a folder reference: 'inbox' etc. → DistinguishedFolderId, else FolderId."""
+    if folder_id in ("inbox", "sentitems", "deleteditems", "drafts", "junkemail", "msgfolderroot"):
+        return f'<t:DistinguishedFolderId Id="{_x(folder_id)}"/>'
+    return f'<t:FolderId Id="{_x(folder_id)}"/>'
+
+
+def find_mail_folders() -> str:
+    """All mail folders under the message root (Deep traversal)."""
+    return _wrap(
+        '<m:FindFolder Traversal="Deep">'
+        "<m:FolderShape><t:BaseShape>Default</t:BaseShape>"
+        "<t:AdditionalProperties>"
+        '<t:FieldURI FieldURI="folder:FolderClass"/>'
+        "</t:AdditionalProperties>"
+        "</m:FolderShape>"
+        '<m:IndexedPageFolderView MaxEntriesReturned="500" Offset="0" BasePoint="Beginning"/>'
+        "<m:ParentFolderIds>"
+        '<t:DistinguishedFolderId Id="msgfolderroot"/>'
+        "</m:ParentFolderIds>"
+        "</m:FindFolder>"
+    )
+
+
+def find_messages(folder_id: str = "inbox", max_entries: int = 100) -> str:
+    return _wrap(
+        '<m:FindItem Traversal="Shallow">'
+        "<m:ItemShape><t:BaseShape>Default</t:BaseShape>"
+        "<t:AdditionalProperties>"
+        '<t:FieldURI FieldURI="message:From"/>'
+        '<t:FieldURI FieldURI="message:IsRead"/>'
+        '<t:FieldURI FieldURI="item:DateTimeReceived"/>'
+        "</t:AdditionalProperties>"
+        "</m:ItemShape>"
+        f'<m:IndexedPageItemView MaxEntriesReturned="{int(max_entries)}" Offset="0" BasePoint="Beginning"/>'
+        "<m:ParentFolderIds>"
+        f"{_folder_id_xml(folder_id)}"
+        "</m:ParentFolderIds>"
+        "</m:FindItem>"
+    )
+
+
+def get_message(item_id: str) -> str:
+    """Fetch one message including a text body."""
+    return _wrap(
+        "<m:GetItem>"
+        "<m:ItemShape><t:BaseShape>Default</t:BaseShape>"
+        "<t:BodyType>Text</t:BodyType>"
+        "<t:AdditionalProperties>"
+        '<t:FieldURI FieldURI="message:From"/>'
+        '<t:FieldURI FieldURI="item:DateTimeReceived"/>'
+        '<t:FieldURI FieldURI="item:Body"/>'
+        "</t:AdditionalProperties>"
+        "</m:ItemShape>"
+        "<m:ItemIds>"
+        f'<t:ItemId Id="{_x(item_id)}"/>'
+        "</m:ItemIds>"
+        "</m:GetItem>"
+    )
+
+
+def move_items(item_ids: list[str], dest_folder_id: str) -> str:
+    ids = "".join(f'<t:ItemId Id="{_x(i)}"/>' for i in item_ids)
+    return _wrap(
+        "<m:MoveItem>"
+        "<m:ToFolderId>"
+        f"{_folder_id_xml(dest_folder_id)}"
+        "</m:ToFolderId>"
+        f"<m:ItemIds>{ids}</m:ItemIds>"
+        "</m:MoveItem>"
+    )
+
+
+def create_mail_folder(name: str, parent_folder_id: str = "inbox") -> str:
+    return _wrap(
+        "<m:CreateFolder>"
+        "<m:ParentFolderId>"
+        f"{_folder_id_xml(parent_folder_id)}"
+        "</m:ParentFolderId>"
+        "<m:Folders>"
+        "<t:Folder>"
+        f"<t:DisplayName>{_x(name)}</t:DisplayName>"
+        "</t:Folder>"
+        "</m:Folders>"
+        "</m:CreateFolder>"
+    )
+
+
 # ── Shared ────────────────────────────────────────────────────────────────────
 
 def delete_item(item_id: str, is_calendar: bool = False) -> str:

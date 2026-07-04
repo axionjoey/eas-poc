@@ -23,6 +23,8 @@ export default function NavBar() {
         <span className="font-bold text-gray-800 mr-4">EAS PoC</span>
         <Link to="/contacts" className={linkClass("/contacts")}>Contacts</Link>
         <Link to="/calendar" className={linkClass("/calendar")}>Calendar</Link>
+        <Link to="/mail" className={linkClass("/mail")}>Mail</Link>
+        <Link to="/rules" className={linkClass("/rules")}>Rules</Link>
       </div>
       <button
         onClick={handleLogout}

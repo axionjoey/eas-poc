@@ -132,6 +132,93 @@ def parse_create_calendar(xml: str) -> str:
     return _encode_id(item_id_el.get("Id", ""), item_id_el.get("ChangeKey", ""))
 
 
+def parse_find_folders(xml: str) -> list[dict[str, Any]]:
+    """Mail folders from a FindFolder response (IPF.Note class only, plus classless)."""
+    root = ET.fromstring(xml)
+    _check_fault(root)
+    _check_response_class(root)
+    folders = []
+    for folder in root.iter(_tag(_T, "Folder")):
+        folder_id_el = folder.find(_tag(_T, "FolderId"))
+        if folder_id_el is None:
+            continue
+        folder_class = _text(folder.find(_tag(_T, "FolderClass")))
+        if folder_class and not folder_class.startswith("IPF.Note"):
+            continue
+        folders.append({
+            "id": folder_id_el.get("Id", ""),
+            "name": _text(folder.find(_tag(_T, "DisplayName"))) or "",
+            "total_count": int(_text(folder.find(_tag(_T, "TotalCount"))) or 0),
+            "unread_count": int(_text(folder.find(_tag(_T, "UnreadCount"))) or 0),
+        })
+    return folders
+
+
+def _parse_message_el(msg: ET.Element) -> dict[str, Any] | None:
+    item_id_el = msg.find(_tag(_T, "ItemId"))
+    if item_id_el is None:
+        return None
+
+    sender = None
+    from_el = msg.find(_tag(_T, "From"))
+    if from_el is not None:
+        mailbox = from_el.find(_tag(_T, "Mailbox"))
+        if mailbox is not None:
+            sender = _text(mailbox.find(_tag(_T, "EmailAddress"))) \
+                or _text(mailbox.find(_tag(_T, "Name")))
+
+    is_read_str = _text(msg.find(_tag(_T, "IsRead"))) or "true"
+    return {
+        "id": item_id_el.get("Id", ""),
+        "subject": _text(msg.find(_tag(_T, "Subject"))),
+        "sender": sender,
+        "received": _text(msg.find(_tag(_T, "DateTimeReceived"))),
+        "is_read": is_read_str.lower() == "true",
+    }
+
+
+def parse_find_messages(xml: str) -> list[dict[str, Any]]:
+    root = ET.fromstring(xml)
+    _check_fault(root)
+    _check_response_class(root)
+    messages = []
+    for msg in root.iter(_tag(_T, "Message")):
+        parsed = _parse_message_el(msg)
+        if parsed:
+            messages.append(parsed)
+    return messages
+
+
+def parse_get_message(xml: str) -> dict[str, Any]:
+    root = ET.fromstring(xml)
+    _check_fault(root)
+    _check_response_class(root)
+    for msg in root.iter(_tag(_T, "Message")):
+        parsed = _parse_message_el(msg)
+        if parsed:
+            parsed["body"] = _text(msg.find(_tag(_T, "Body")))
+            return parsed
+    raise ValueError("No Message in GetItem response")
+
+
+def parse_move_items(xml: str) -> list[str]:
+    """New ItemIds after a MoveItem (order matches the request)."""
+    root = ET.fromstring(xml)
+    _check_fault(root)
+    _check_response_class(root)
+    return [el.get("Id", "") for el in root.iter(_tag(_T, "ItemId"))]
+
+
+def parse_create_folder(xml: str) -> str:
+    root = ET.fromstring(xml)
+    _check_fault(root)
+    _check_response_class(root)
+    folder_id_el = root.find(f".//{_tag(_T, 'FolderId')}")
+    if folder_id_el is None:
+        raise ValueError("No FolderId in CreateFolder response")
+    return folder_id_el.get("Id", "")
+
+
 def parse_get_change_key(xml: str) -> str:
     """Returns the ChangeKey for a single item from GetItem IdOnly response."""
     root = ET.fromstring(xml)
